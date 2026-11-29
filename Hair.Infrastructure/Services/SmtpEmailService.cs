@@ -32,41 +32,20 @@ public class SmtpEmailService(
         message.Subject = subject;
         message.Body = new TextPart("html") { Text = htmlBody };
 
-        Exception? lastError = null;
-        var attempts = new (string Host, int Port, SecureSocketOptions Options)[]
+        var tlsMode = _settings.Port == 465 ? SecureSocketOptions.SslOnConnect : SecureSocketOptions.StartTls;
+        using var client = new SmtpClient();
+        try
         {
-            (_settings.Host, _settings.Port, SecureSocketOptions.StartTls),
-            (_settings.Host, 465, SecureSocketOptions.SslOnConnect),
-            ("smtp.zoho.eu", 587, SecureSocketOptions.StartTls),
-            ("smtp.zoho.eu", 465, SecureSocketOptions.SslOnConnect),
-            ("smtppro.zoho.com", 587, SecureSocketOptions.StartTls)
-        };
-
-        foreach (var attempt in attempts.DistinctBy(a => $"{a.Host}:{a.Port}:{a.Options}"))
-        {
-            using var client = new SmtpClient();
-            try
-            {
-                await client.ConnectAsync(attempt.Host, attempt.Port, attempt.Options, cancellationToken);
-                await client.AuthenticateAsync(_settings.Username, _settings.Password, cancellationToken);
-                await client.SendAsync(message, cancellationToken);
-                logger.LogInformation("Email sent to {Email} via {Host}:{Port}", toEmail, attempt.Host, attempt.Port);
-                await client.DisconnectAsync(true, cancellationToken);
-                return;
-            }
-            catch (Exception ex)
-            {
-                lastError = ex;
-                logger.LogWarning(ex, "SMTP attempt failed on {Host}:{Port}", attempt.Host, attempt.Port);
-                if (client.IsConnected)
-                {
-                    await client.DisconnectAsync(true, cancellationToken);
-                }
-            }
+            await client.ConnectAsync(_settings.Host, _settings.Port,
+                _settings.UseSsl ? tlsMode : SecureSocketOptions.None, cancellationToken);
+            await client.AuthenticateAsync(_settings.Username, _settings.Password, cancellationToken);
+            await client.SendAsync(message, cancellationToken);
+            await client.DisconnectAsync(true, cancellationToken);
         }
-
-        throw new InvalidOperationException(
-            "Slanje emaila nije uspelo (Zoho SMTP autentifikacija). Proverite App Password u Zoho Mailu.",
-            lastError);
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "SMTP failed on {Host}:{Port}", _settings.Host, _settings.Port);
+            throw new InvalidOperationException("Verification email could not be sent.", ex);
+        }
     }
 }

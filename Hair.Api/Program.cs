@@ -34,13 +34,13 @@ builder.Services.AddCors(options =>
 {
     options.AddPolicy("AllowFrontend", policy =>
     {
-        policy.WithOrigins(
-                "http://localhost:4200",
-                "http://127.0.0.1:4200",
-                "https://barbercontrolhq.com",
-                "https://www.barbercontrolhq.com")
-            .AllowAnyHeader()
-            .AllowAnyMethod();
+        if (builder.Environment.IsDevelopment())
+        {
+            policy.WithOrigins("http://localhost:4200", "http://127.0.0.1:4200")
+                .AllowAnyHeader()
+                .AllowAnyMethod()
+                .AllowCredentials();
+        }
     });
 });
 builder.Services.AddEndpointsApiExplorer();
@@ -59,25 +59,50 @@ builder.Services.AddInfrastructure(builder.Configuration);
 
 builder.Services.AddApplication();
 builder.Services.AddScoped<IHairDbContext, ConnDbContext>();
-builder.Services.AddDbContext<ConnDbContext>(options =>     
-    options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection")));
+var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
+if (string.IsNullOrWhiteSpace(connectionString))
+{
+    throw new InvalidOperationException("Set ConnectionStrings__DefaultConnection before starting the API.");
+}
+builder.Services.AddDbContext<ConnDbContext>(options => options.UseNpgsql(connectionString));
+builder.Services.AddScoped<Hair.Api.Authorization.SalonAccess>();
 
 //builder.Services.AddScoped<ApiExceptionFilterAttribute>();
 
 builder.Services.AddIdentity<ApplicationUser, IdentityRole>()
     .AddEntityFrameworkStores<ConnDbContext>()
     .AddDefaultTokenProviders();
+builder.Services.ConfigureApplicationCookie(options =>
+{
+    options.Events.OnRedirectToLogin = context =>
+    {
+        context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+        return Task.CompletedTask;
+    };
+    options.Events.OnRedirectToAccessDenied = context =>
+    {
+        context.Response.StatusCode = StatusCodes.Status403Forbidden;
+        return Task.CompletedTask;
+    };
+});
 
 
 var app = builder.Build();
 using (var scope = app.Services.CreateScope())
 {
+    if (app.Configuration.GetValue<bool>("Database:MigrateOnStartup"))
+    {
+        await scope.ServiceProvider.GetRequiredService<ConnDbContext>().Database.MigrateAsync();
+    }
     var roleManager = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole>>();
     await AdminSeederService.SeedRolesAsync(roleManager);
     var adminSeeder = scope.ServiceProvider.GetRequiredService<IAdminSeederService>();
     await adminSeeder.SeedAdminAsync();
-    await adminSeeder.SeedDemoOwnerAsync();
-    await adminSeeder.SeedDemoCrmAsync();
+    if (app.Environment.IsDevelopment() && app.Configuration.GetValue<bool>("DemoData:Enabled"))
+    {
+        await adminSeeder.SeedDemoOwnerAsync();
+        await adminSeeder.SeedDemoCrmAsync();
+    }
 }
 
 /*app.UseExceptionHandler(errorApp =>
@@ -121,19 +146,12 @@ if (!app.Environment.IsDevelopment())
 }
 
 app.UseCors("AllowFrontend");
+app.UseAuthentication();
+app.UseAuthorization();
+app.MapGet("/health", () => Results.Ok()).AllowAnonymous();
 app.MapControllers();
 
 // Serve Angular SPA for non-API routes (Cloudflare front can use same port as API).
 app.MapFallbackToFile("index.html");
 
 app.Run();
-/*
- 
-  "PostgresDbConfiguration": {
-    "DbHost": "localhost",
-    "DbPort": "5432",
-    "DbName": "postgres",
-    "UserName": "postgres",
-    "Password": "123"
-  }
- */

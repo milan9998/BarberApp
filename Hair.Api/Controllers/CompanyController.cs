@@ -1,12 +1,14 @@
 ﻿using System.Net;
 using Hair.Application.Barbers.Queries;
 using Hair.Application.Common.Dto.Company;
-using Hair.Application.Common.Interfaces;
+using Hair.Api.Authorization;
 using Hair.Application.Companies;
 using Hair.Application.Companies.Commands;
 using Hair.Application.Companies.Queries;
 using Hair.Domain.Entities;
+using Hair.Domain.Enums;
 using MediatR;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Twilio.TwiML.Messaging;
 
@@ -15,9 +17,10 @@ namespace Hair.Api.Controllers;
 
 [ApiController]
 [Route("company")]
-public class CompanyController(IHairDbContext dbContext): ApiBaseController
+public class CompanyController(SalonAccess access): ApiBaseController
 {
- [HttpPost("create-company")]
+    [Authorize(Roles = nameof(Role.Admin))]
+    [HttpPost("create-company")]
     public async Task<IActionResult> CreateCompany([FromForm] CompanyCreateRequestDto request)
     {
         var command = new CompanyCreateCommand(request.CompanyName, request.Image);
@@ -44,12 +47,14 @@ public class CompanyController(IHairDbContext dbContext): ApiBaseController
         return Ok(await Mediator.Send(query));
     }
     
+    [Authorize(Roles = nameof(Role.Admin))]
     [HttpPut("update-company")]
     public async Task<IActionResult> UpdateCompanyAsync([FromForm] UpdateCompanyCommand command)
     {
         return Ok(await Mediator.Send(command));
     }
 
+    [Authorize(Roles = nameof(Role.Admin))]
     [HttpDelete("delete-company")]
     public async Task<IActionResult> DeleteCompanyByCompanyIdAsync([FromQuery] DeleteCompanyCommand command)
     {
@@ -58,9 +63,12 @@ public class CompanyController(IHairDbContext dbContext): ApiBaseController
     
     
     /* Haircuts */
+    [Authorize]
     [HttpPost("create-haircut")]
     public async Task<IActionResult> CreateHaircutAsync([FromForm] CreateHaircutCommand command)
     {
+        if (!await access.CanManageCompanyAsync(User, command.HaircutDto.CompanyId, HttpContext.RequestAborted))
+            return Forbid();
         var result = await Mediator.Send(command);
         return Ok(result );
     }
@@ -78,16 +86,22 @@ public class CompanyController(IHairDbContext dbContext): ApiBaseController
         return Ok(response);
     }
 
+    [Authorize]
     [HttpPut("update-haircut")]
     public async Task<IActionResult> UpdateHaircutAsync([FromForm] UpdateHaircutCommand updateHaircutCommand)
     {
+        if (!await access.CanManageHaircutAsync(User, updateHaircutCommand.HaircutResponseDto.HaircutId, HttpContext.RequestAborted))
+            return Forbid();
         var response = await Mediator.Send(updateHaircutCommand);
         return Ok(response);
     }
     
+    [Authorize]
     [HttpDelete("delete-haircut")]
     public async Task<IActionResult> DeleteHaircutAsync([FromQuery] DeleteHaircutCommand deleteHaircutCommand)
     {
+        if (!await access.CanManageHaircutAsync(User, deleteHaircutCommand.HaircutId, HttpContext.RequestAborted))
+            return Forbid();
         var response = await Mediator.Send(deleteHaircutCommand);
         return Ok(response);
     }

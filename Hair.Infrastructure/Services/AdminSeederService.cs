@@ -1,19 +1,29 @@
-﻿using Hair.Application.Common.Interfaces;
+using Hair.Application.Common.Interfaces;
 using Hair.Domain.Entities;
 using Hair.Domain.Enums;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 
 namespace Hair.Infrastructure.Services;
 
 public class AdminSeederService(
     UserManager<ApplicationUser> userManager,
-    IHairDbContext dbContext) : IAdminSeederService
+    IHairDbContext dbContext,
+    IConfiguration configuration) : IAdminSeederService
 {
     public async Task SeedAdminAsync()
     {
-        const string adminEmail = "admin@gmail.com";
-        const string adminPassword = "Admin@123";
+        var adminEmail = configuration["BootstrapAdmin:Email"];
+        var adminPassword = configuration["BootstrapAdmin:Password"];
+        if (string.IsNullOrWhiteSpace(adminEmail) && string.IsNullOrWhiteSpace(adminPassword))
+        {
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(adminEmail) || string.IsNullOrWhiteSpace(adminPassword))
+        {
+            throw new InvalidOperationException("Set both BootstrapAdmin email and password.");
+        }
 
         var adminUser = await userManager.FindByEmailAsync(adminEmail);
         if (adminUser == null)
@@ -44,7 +54,11 @@ public class AdminSeederService(
     public async Task SeedDemoOwnerAsync()
     {
         const string ownerEmail = "owner.truefitt@demo.com";
-        const string ownerPassword = "Owner@123";
+        var ownerPassword = configuration["DemoData:Password"];
+        if (string.IsNullOrWhiteSpace(ownerPassword))
+        {
+            return;
+        }
 
         var company = await dbContext.Companies
             .AsNoTracking()
@@ -104,6 +118,10 @@ public class AdminSeederService(
 
     public async Task SeedDemoCrmAsync()
     {
+        var demoPassword = configuration["DemoData:Password"];
+        if (string.IsNullOrWhiteSpace(demoPassword))
+            return;
+
         var company = await dbContext.Companies
             .FirstOrDefaultAsync(c => c.CompanyName == "Truefitt & Hill");
 
@@ -271,7 +289,7 @@ public class AdminSeederService(
                     LastName = name.Split(' ').Last(),
                     PhoneNumber = phone
                 };
-                var created = await userManager.CreateAsync(appUser, "Barber@123");
+                var created = await userManager.CreateAsync(appUser, demoPassword);
                 if (!created.Succeeded)
                 {
                     continue;
@@ -285,9 +303,6 @@ public class AdminSeederService(
                 appUser.LastName = name.Split(' ').Last();
                 appUser.PhoneNumber = phone;
                 await userManager.UpdateAsync(appUser);
-
-                var token = await userManager.GeneratePasswordResetTokenAsync(appUser);
-                await userManager.ResetPasswordAsync(appUser, token, "Barber@123");
             }
 
             if (!await userManager.IsInRoleAsync(appUser, nameof(Role.Barber)))

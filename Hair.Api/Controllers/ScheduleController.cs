@@ -1,7 +1,10 @@
 ﻿using Hair.Application.Common.Interfaces;
+using Hair.Api.Authorization;
 using Hair.Application.Schedules.Commands;
 using Hair.Application.Schedules.Queries;
 using Hair.Domain.Entities;
+using Hair.Domain.Enums;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -13,19 +16,25 @@ public class ScheduleController: ApiBaseController
 {
     IHairDbContext _dbContext;
     private readonly UserManager<ApplicationUser> _userManager;
+    private readonly SalonAccess _access;
 
-    public ScheduleController(IHairDbContext dbContext, UserManager<ApplicationUser> userManager)
+    public ScheduleController(IHairDbContext dbContext, UserManager<ApplicationUser> userManager, SalonAccess access)
     {
         _dbContext = dbContext;
         _userManager = userManager;
+        _access = access;
     }
 
     /// <summary>
     /// Owner CRM: booking + revenue stats for one company (per barber + recent list + last 6 months).
     /// </summary>
+    [Authorize]
     [HttpGet("company-crm")]
     public async Task<IActionResult> GetCompanyCrm([FromQuery] Guid companyId, CancellationToken cancellationToken)
     {
+        if (!await _access.CanManageCompanyAsync(User, companyId, cancellationToken))
+            return Forbid();
+
         // Premium London/US chair menu — used to turn bookings into realistic cash inflows.
         var servicePrices = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase)
         {
@@ -153,6 +162,7 @@ public class ScheduleController: ApiBaseController
         });
     }
     
+    [Authorize(Roles = nameof(Role.Admin))]
     [HttpGet("appointments-per-month")]
     public IActionResult GetAppointmentsPerMonth()
     {
@@ -171,6 +181,7 @@ public class ScheduleController: ApiBaseController
         return Ok(result);
 
     }
+    [Authorize(Roles = nameof(Role.Admin))]
     [HttpGet("appointments-per-barber")]
     public IActionResult GetAppointmentsPerBarber()
     {
@@ -203,9 +214,12 @@ public class ScheduleController: ApiBaseController
         
     }
     
+    [Authorize]
     [HttpGet ("GetAllUsedAppointments")]
     public async Task<ActionResult<Appointment>> GetAllUsedAppointmentsAsync([FromQuery]GetAllScheduledAppointments query)
     {
+        if (!await _access.CanAccessBarberAsync(User, query.barberId, allowBarber: true, HttpContext.RequestAborted))
+            return Forbid();
         return Ok(await Mediator.Send(query));
     }
 
@@ -216,9 +230,12 @@ public class ScheduleController: ApiBaseController
         return Ok(await Mediator.Send(query));
     }
 
+    [Authorize]
     [HttpDelete("DeleteAppointment")]
     public async Task<ActionResult<Appointment>> DeleteAppointmentAsync([FromQuery] DeleteAppointmentCommand command)
     {
+        if (!await _access.CanDeleteAppointmentAsync(User, command.AppointmentId, HttpContext.RequestAborted))
+            return Forbid();
         return Ok(await Mediator.Send(command));
     }
 

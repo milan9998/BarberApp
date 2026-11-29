@@ -61,6 +61,10 @@ public class AuthService(
         
             var roleName = Enum.GetName(typeof(Role), user.Role);
             var result = await signInManager.PasswordSignInAsync(user, loginDto.Password, isPersistent: false, lockoutOnFailure: false);
+            if (!result.Succeeded)
+            {
+                throw new BadRequestException(localizer.T("Sign-in failed.", "Prijava nije uspela."));
+            }
             return new AuthResponseDto(user.Id, user.FirstName, user.LastName, user.Email,user.PhoneNumber,
                 roleName, ownersCompanies, barberId?.BarberId);
         }

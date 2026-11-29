@@ -1,6 +1,5 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
-using Microsoft.Extensions.Configuration;
 
 namespace Hair.Infrastructure.Context;
 
@@ -8,14 +7,9 @@ public class ConnDbContextFactory : IDesignTimeDbContextFactory<ConnDbContext>
 {
     public ConnDbContext CreateDbContext(string[] args)
     {
-        var basePath = Path.Combine(Directory.GetCurrentDirectory(), "../Hair.API");
-
-        IConfigurationRoot configuration = new ConfigurationBuilder()
-            .SetBasePath(basePath)
-            .AddJsonFile("appsettings.json")
-            .Build();
-
-        var connectionString = configuration.GetConnectionString("DefaultConnection");
+        var connectionString = Environment.GetEnvironmentVariable("ConnectionStrings__DefaultConnection");
+        if (string.IsNullOrWhiteSpace(connectionString))
+            throw new InvalidOperationException("Set ConnectionStrings__DefaultConnection before running EF commands.");
 
         var optionsBuilder = new DbContextOptionsBuilder<ConnDbContext>();
         optionsBuilder.UseNpgsql(connectionString);

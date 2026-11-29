@@ -16,6 +16,31 @@ namespace Hair.Infrastructure.Services;
 
 public class CompanyService(IHairDbContext dbContext,IWebHostEnvironment hostEnvironment,ILogger<CompanyService> _logger) : ICompanyService
 {
+    private const string ImageUrlPrefix = "/images/companies/";
+    private string ImageFolder => Path.Combine(hostEnvironment.WebRootPath, "images", "companies");
+    private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif"
+    };
+
+    private void DeleteLocalImage(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+            return;
+
+        var path = url.StartsWith("http://localhost:5045/", StringComparison.OrdinalIgnoreCase)
+            ? new Uri(url).AbsolutePath
+            : url;
+        if (!path.StartsWith(ImageUrlPrefix, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        var fileName = path[ImageUrlPrefix.Length..];
+        if (Guid.TryParse(Path.GetFileNameWithoutExtension(fileName), out _) &&
+            fileName == Path.GetFileName(fileName) && ImageExtensions.Contains(Path.GetExtension(fileName)))
+        {
+            File.Delete(Path.Combine(ImageFolder, fileName));
+        }
+    }
 
     public async Task<List<string>> UploadImageAsync([FromForm] IList<IFormFile> image)
     {
@@ -26,30 +51,26 @@ public class CompanyService(IHairDbContext dbContext,IWebHostEnvironment hostEnv
             if (image == null || image.Count == 0)
                 throw new ArgumentException("Image file is empty.");
 
-            // folder: wwwroot/images/companies
-            var folderName = Path.Combine("wwwroot", "images", "companies");
-            var folderPath = Path.Combine(Directory.GetCurrentDirectory(), folderName);
+            var extensions = image.Select(file => Path.GetExtension(file.FileName)).ToArray();
+            if (extensions.Any(extension => !ImageExtensions.Contains(extension)))
+                throw new ArgumentException("Unsupported image type.");
 
-            if (!Directory.Exists(folderPath))
-                Directory.CreateDirectory(folderPath);
+            Directory.CreateDirectory(ImageFolder);
             for (int i = 0; i < image.Count; i++)
             {
-                var uniqueFileName = Guid.NewGuid().ToString() + Path.GetExtension(image[i].FileName);
-                var filePath = Path.Combine(folderPath, uniqueFileName);
+                var uniqueFileName = $"{Guid.NewGuid()}{extensions[i]}";
+                var filePath = Path.Combine(ImageFolder, uniqueFileName);
                 using (var stream = new FileStream(filePath, FileMode.Create))
                 {
                     await image[i].CopyToAsync(stream);
                 }
 
-                var fullUrl = $"http://localhost:5045/images/companies/{uniqueFileName}";
-                urls.Add(fullUrl);
+                urls.Add($"{ImageUrlPrefix}{uniqueFileName}");
             }
 
 
 
 
-            // Return full URL path
-            // Change localhost:5000 if necessary
             return urls;
         }
        catch(Exception exception)
@@ -81,15 +102,7 @@ public class CompanyService(IHairDbContext dbContext,IWebHostEnvironment hostEnv
                 throw new Exception($"Company {companyName} already exists");
             }
 
-            IList<string?> imageUrl = null;
-
-            for (int i = 0; i < images.Count; i++)
-            {
-                if (images is not null)
-                {
-                    imageUrl = await UploadImageAsync(images);
-                }
-            }
+            var imageUrl = await UploadImageAsync(images.OfType<IFormFile>().ToList());
 
             Company company = new Company(companyName);
             company.AddImage(imageUrl);
@@ -149,32 +162,8 @@ public class CompanyService(IHairDbContext dbContext,IWebHostEnvironment hostEnv
             }
             companyToUpdate.UpdateCompanyName(updateCompanyDto.CompanyName);
             var currentImageUrls = companyToUpdate.ImageUrl.ToList();
-            //var keptImages = currentImageUrls.Where(url => !updateCompanyDto.ImagesToDelete.Contains(url)).ToList();
-            if (updateCompanyDto.ImagesToDelete != null && updateCompanyDto.ImagesToDelete.Any())
-            {
-                foreach (var image in updateCompanyDto.ImagesToDelete)
-                {
-                    if (string.IsNullOrWhiteSpace(image)) continue;
-                    var relativePath = image.Replace("http://localhost:5045/", "");
-                    if (relativePath.StartsWith("images/companies/", StringComparison.OrdinalIgnoreCase))
-                    {
-                        var filePath = Path.Combine(hostEnvironment.WebRootPath, relativePath);
-                        if (File.Exists(filePath))
-                        {
-                            File.Delete(filePath);
-                            currentImageUrls.Remove(image);
-                        }
-                        else
-                        {
-                            Console.WriteLine($"WARNING: Image file {filePath} did not exist for deletion for company {updateCompanyDto.CompanyId}.");
-                        }
-                    }
-                    else
-                    {
-                        throw new Exception($"Greška pri brisanju fajla {image}: Pogrešna putanja slike za kompaniju sa ID-jem: {updateCompanyDto.CompanyId}");
-                    }
-                }
-            }
+            var removedImages = currentImageUrls.Intersect(updateCompanyDto.ImagesToDelete ?? []).ToArray();
+            currentImageUrls.RemoveAll(removedImages.Contains);
 
             if (updateCompanyDto.NewImages != null && updateCompanyDto.NewImages.Any())
             {
@@ -196,6 +185,8 @@ public class CompanyService(IHairDbContext dbContext,IWebHostEnvironment hostEnv
                 throw new Exception("Kompanija mora imati barem jednu sliku.");
             }
             await dbContext.SaveChangesAsync(cancellationToken);
+            foreach (var image in removedImages)
+                DeleteLocalImage(image);
             return "Uspešno izmenjeni podaci kompanije.";
         }
         catch (Exception e)
@@ -215,36 +206,10 @@ public class CompanyService(IHairDbContext dbContext,IWebHostEnvironment hostEnv
                 throw new Exception($"Company {companyId} does not exist");
             }
 
-            if (companyToDelete.ImageUrl != null && companyToDelete.ImageUrl.Any())
-            {
-                foreach (var image in companyToDelete.ImageUrl)
-                {
-                    if (string.IsNullOrWhiteSpace(image)) continue;
-
-                    var relativePath = image.Replace("http://localhost:5045/", "");
-
-                    if (relativePath.StartsWith("images/companies/", StringComparison.OrdinalIgnoreCase))
-                    {
-                        var filePath = Path.Combine(hostEnvironment.WebRootPath, relativePath);
-                        if (File.Exists(filePath))
-                        {
-                            File.Delete(filePath);
-                        }
-                        else
-                        {
-                            
-                            throw new Exception($"Image file {filePath} does not exist");
-                        }
-                    }
-                    else
-                    {
-                        throw new Exception($"Error deleting file {image} for company with id: {companyId}");
-                    }
-                }
-            }
-            
             dbContext.Companies.Remove(companyToDelete);
             await dbContext.SaveChangesAsync(cancellationToken);
+            foreach (var image in companyToDelete.ImageUrl ?? [])
+                DeleteLocalImage(image);
             return $"Successfully deleted company with {companyId}";
         }
         catch (Exception e)

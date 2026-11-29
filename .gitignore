@@ -1,0 +1,8 @@
+**/bin/
+**/obj/
+**/Logs/
+.env
+.env.*
+!.env.example
+*.publishSettings
+*.pubxml.user
